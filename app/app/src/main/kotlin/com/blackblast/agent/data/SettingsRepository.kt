@@ -29,6 +29,8 @@ data class AppSettings(
     val calibScreenW: Int = 0,
     val calibScreenH: Int = 0,
     val calibRotation: Int = 0,
+    /** HTTPS endpoint for report upload; empty = not configured. */
+    val reportEndpoint: String = "",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -43,6 +45,7 @@ class SettingsRepository(private val context: Context) {
         val CALIB_W = intPreferencesKey("calib_screen_w")
         val CALIB_H = intPreferencesKey("calib_screen_h")
         val CALIB_ROT = intPreferencesKey("calib_rotation")
+        val REPORT_ENDPOINT = stringPreferencesKey("report_endpoint")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -57,6 +60,7 @@ class SettingsRepository(private val context: Context) {
             calibScreenW = p[Keys.CALIB_W] ?: 0,
             calibScreenH = p[Keys.CALIB_H] ?: 0,
             calibRotation = p[Keys.CALIB_ROT] ?: 0,
+            reportEndpoint = p[Keys.REPORT_ENDPOINT] ?: "",
         )
     }
 
@@ -69,6 +73,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setActiveProfile(id: Long) = context.dataStore.edit { it[Keys.ACTIVE_PROFILE] = id }
     suspend fun setOnboardingDone(done: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING] = done }
     suspend fun setLanguage(lang: String) = context.dataStore.edit { it[Keys.LANG] = lang }
+
+    suspend fun setReportEndpoint(endpoint: String) =
+        context.dataStore.edit { it[Keys.REPORT_ENDPOINT] = endpoint }
 
     /** Persists the screen metrics the tray points were captured with. */
     suspend fun setCalibrationMetrics(w: Int, h: Int, rotation: Int) =

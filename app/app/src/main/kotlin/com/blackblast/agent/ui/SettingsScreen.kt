@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -17,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -137,6 +139,30 @@ fun SettingsScreen(
                 }
                 Text("زبان: فارسی", style = MaterialTheme.typography.bodyMedium)
                 Text("نسخهٔ برنامه: 1.0.0", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        SectionCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ارسال گزارش به سرور", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "آدرس HTTPS سرور گزارش‌ها. تا وقتی سروری پیکربندی نشده، ارسال انجام نمی‌شود " +
+                        "و گزارش‌ها فقط محلی ذخیره می‌مانند.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                var endpoint by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(settings.reportEndpoint)
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it },
+                    label = { Text("https://…") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(onClick = {
+                    scope.launch { repo.setReportEndpoint(endpoint.trim()) }
+                }) { Text("ذخیرهٔ آدرس سرور") }
             }
         }
 

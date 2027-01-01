@@ -33,7 +33,8 @@ data class CheckResult(
  */
 class Diagnostics(private val context: Context) {
 
-    suspend fun runAll(): List<CheckResult> = listOf(
+    suspend fun runAll(): List<CheckResult> {
+        val results = listOf(
         checkPermissions(),
         checkService(),
         checkPoints(),
@@ -44,7 +45,21 @@ class Diagnostics(private val context: Context) {
         checkScreenReader(),
         checkStorageHealth(),
         checkDeviceCompat(),
-    )
+        )
+        results.forEach { r ->
+            com.blackblast.agent.log.AppLogger.log(
+                when (r.status) {
+                    CheckStatus.PASS -> com.blackblast.agent.log.LogLevel.INFO
+                    CheckStatus.WARN -> com.blackblast.agent.log.LogLevel.WARNING
+                    CheckStatus.FAIL -> com.blackblast.agent.log.LogLevel.ERROR
+                    CheckStatus.NOT_RUN -> com.blackblast.agent.log.LogLevel.DEBUG
+                },
+                com.blackblast.agent.log.LogCategory.DIAGNOSTICS,
+                "Diagnostics", r.id, r.status.name, r.title + " — " + r.detail,
+            )
+        }
+        return results
+    }
 
     private fun checkPermissions(): CheckResult {
         val issues = ArrayList<String>()

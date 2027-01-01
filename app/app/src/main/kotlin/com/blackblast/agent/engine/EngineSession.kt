@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.blackblast.agent.log.AppLogger
+import com.blackblast.agent.log.LogCategory
+import com.blackblast.agent.log.LogLevel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,6 +90,8 @@ data class EngineUiState(
     val decisionsPerMinute: Double = 0.0,
     /** Timestamped human-readable engine events (newest last), shown in the UI. */
     val events: List<String> = emptyList(),
+    /** Honest LIVE-mode status hint shown in the panel while waiting. */
+    val liveHint: String? = null,
 )
 
 /** Speed levels: index 0 (slowest) .. 4 (fastest). */
@@ -120,6 +125,12 @@ object EngineSession {
     private var loopJob: Job? = null
     private var agent: PredictiveAgent? = null
     private var agentPower: PowerLevel? = null
+    private var waitingLogged = false
+    private var consecutiveDragFailures = 0
+
+    /** Honest engine name: the LIVE path is the main engine, LAB is the test engine. */
+    fun engineName(input: InputMode = _state.value.inputMode): String =
+        if (input == InputMode.LIVE) "موتور اصلی (LIVE)" else "موتور آزمایشی (LAB)"
     private val rng = Random(System.currentTimeMillis())
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -202,6 +213,14 @@ object EngineSession {
                 "موتور در حالت آزمایشگاه فعال شد (قدرت $power)."
             },
         )
+        AppLogger.log(
+            LogLevel.INFO,
+            if (inputMode == InputMode.LIVE) LogCategory.ENGINE else LogCategory.TEST_ENGINE,
+            "EngineSession", "start", "SUCCESS",
+            "${engineName(inputMode)} فعال شد — قدرت=$power سرعت=$speed حالت=$mode",
+        )
+        waitingLogged = false
+        consecutiveDragFailures = 0
         loopJob = scope.launch { loop() }
     }
 
@@ -240,7 +259,13 @@ object EngineSession {
         }
         loopJob?.cancel()
         loopJob = null
-        _state.value = _state.value.copy(status = EngineStatus.IDLE)
+        _state.value = _state.value.copy(status = EngineStatus.IDLE, liveHint = null)
+        AppLogger.log(
+            LogLevel.INFO,
+            if (s.inputMode == InputMode.LIVE) LogCategory.ENGINE else LogCategory.TEST_ENGINE,
+            "EngineSession", "stop", "SUCCESS",
+            "${engineName(s.inputMode)} متوقف شد (حرکت=${s.sessionMoves} امتیاز=${s.sessionScore}).",
+        )
     }
 
     fun updateRuntime(power: PowerLevel? = null, speed: Int? = null, mode: OperatingMode? = null) {
@@ -255,6 +280,7 @@ object EngineSession {
         val s = _state.value
         _state.value = s.copy(errors = s.errors + 1, lastError = message)
         logEvent("خطا: $message")
+        AppLogger.log(LogLevel.ERROR, LogCategory.RUNTIME, "EngineSession", "recordError", "FAILED", message)
     }
 
     private suspend fun loop() {
@@ -337,9 +363,24 @@ object EngineSession {
         val now = System.currentTimeMillis()
         val perception = s.perception
         if (perception == null || now - perception.timestamp > 2500 || perception.board == null) {
-            // No fresh screen reading yet: wait for the screen reader service.
+            // No fresh screen reading yet: wait honestly and say so.
+            if (!waitingLogged) {
+                waitingLogged = true
+                val reason = when {
+                    perception == null -> "هنوز هیچ خوانشی از صفحه دریافت نشده است."
+                    now - perception.timestamp > 2500 -> "خوانش صفحه تازه نیست (سرویس دید بازی متوقف شده است)."
+                    else -> "صفحهٔ بازی هنوز شناسایی نشده است."
+                }
+                _state.value = _state.value.copy(liveHint = "در انتظار دید بازی: $reason")
+                AppLogger.log(LogLevel.WARNING, LogCategory.ENGINE, "EngineSession", "liveWait", "WAITING",
+                    "موتور اصلی در انتظار خوانش صفحه است — $reason")
+            }
             delay(250)
             return
+        }
+        if (waitingLogged) {
+            waitingLogged = false
+            _state.value = _state.value.copy(liveHint = null)
         }
 
         val slots = perception.pieces.mapIndexed { index, piece -> index to piece }
@@ -410,13 +451,45 @@ object EngineSession {
             }
         }
         publish(plan, stats, latencyMs)
+        val beforeBoard = perception.board
         if (applied) {
             logEvent("حرکت اجرا شد: قطعهٔ جایگاه ${slot + 1} به خانهٔ (${move.row}, ${move.col}).")
+            AppLogger.log(LogLevel.INFO, LogCategory.DRAG, "EngineSession", "dragDispatch", "DISPATCHED",
+                "ژستور کشیدن اجرا شد: جایگاه ${slot + 1} از (${"%.0f".format(start.first)}, ${"%.0f".format(start.second)}) " +
+                    "به خانهٔ (${move.row}, ${move.col}) در (${"%.0f".format(endX)}, ${"%.0f".format(endY)})")
         } else {
             logEvent("اجرای ژستور ممکن نشد؛ بررسی Accessibility و کالیبراسیون لازم است.")
+            AppLogger.log(LogLevel.ERROR, LogCategory.DRAG, "EngineSession", "dragDispatch", "FAILED",
+                "اجرای ژستور ناموفق بود — Accessibility یا کالیبراسیون.")
         }
-        // Give the game time to animate and the screen reader time to refresh.
-        delay((SpeedLevels.delay(s.speed)).coerceAtLeast(900))
+        // Give the game time to animate and the screen reader time to refresh,
+        // then verify the move actually changed the board.
+        delay((SpeedLevels.delay(s.speed)).coerceAtLeast(1000))
+        val after = _state.value.perception
+        val afterBoard = after?.board
+        if (applied && beforeBoard != null) {
+            val changed = afterBoard != null && afterBoard != beforeBoard &&
+                System.currentTimeMillis() - after.timestamp < 3000
+            if (changed) {
+                consecutiveDragFailures = 0
+                AppLogger.log(LogLevel.INFO, LogCategory.DRAG, "EngineSession", "dragVerify", "SUCCESS",
+                    "حرکت روی صفحهٔ بازی تأیید شد (وضعیت صفحه تغییر کرد).")
+            } else {
+                consecutiveDragFailures++
+                AppLogger.log(LogLevel.WARNING, LogCategory.DRAG, "EngineSession", "dragVerify", "NOT_CONFIRMED",
+                    "پس از ژستور، تغییر صفحه تأیید نشد ($consecutiveDragFailures از ۳).",
+                    error = if (afterBoard == null) "خوانش تازه‌ای از صفحه در دسترس نیست" else null)
+                if (consecutiveDragFailures >= 3) {
+                    AppLogger.log(LogLevel.ERROR, LogCategory.DRAG, "EngineSession", "dragVerify", "FAILED",
+                        "سه حرکت متوالی بدون تغییر صفحه — موتور متوقف می‌شود.")
+                    _state.value = _state.value.copy(
+                        status = EngineStatus.NEEDS_ATTENTION,
+                        lastError = "حرکت‌ها روی بازی اعمال نمی‌شود — کالیبراسیون یا Accessibility را بررسی کنید.",
+                    )
+                    return
+                }
+            }
+        }
     }
 
     private fun applyToLab(move: com.blackblast.engine.Move) {

@@ -54,7 +54,7 @@ fun LabScreen(onBack: () -> Unit) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenHeader("آزمایشگاه موتور", "محیط آزمایشی داخلی — بازی شبیه‌سازی‌شدهٔ واقعی", onBack)
+        ScreenHeader("آزمایشگاه موتور (موتور آزمایشی)", "فقط برای توسعه — شبیه‌ساز داخلی؛ در بازی واقعی استفاده نمی‌شود", onBack)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -78,12 +78,13 @@ fun LabScreen(onBack: () -> Unit) {
             Button(
                 onClick = {
                     if (state.status == EngineStatus.IDLE) {
-                        com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
+                        // The lab screen can only run the TEST engine (LAB).
+                        // The main engine is started exclusively from the panel.
                         EngineSession.start(
                             power = state.power,
                             speed = state.speed,
                             mode = state.mode,
-                            inputMode = state.inputMode,
+                            inputMode = com.blackblast.agent.engine.InputMode.LAB,
                         )
                     } else {
                         EngineSession.stop()

@@ -49,6 +49,8 @@ fun DashboardScreen(
     onOpenDiagnostics: () -> Unit,
     onOpenMonitoring: () -> Unit,
     onOpenLab: () -> Unit,
+    onOpenPoints: () -> Unit,
+    onOpenLogs: () -> Unit,
 ) {
     val state by EngineSession.state.collectAsState()
 
@@ -87,22 +89,29 @@ fun DashboardScreen(
         SectionCard {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "فعال‌سازی موتور",
+                    "شروع پنل",
                     style = MaterialTheme.typography.titleLarge,
                 )
                 VSpace(12)
                 EnginePowerButton(state)
                 VSpace(8)
                 Text(
-                    when (state.status) {
-                        EngineStatus.IDLE -> "موتور غیرفعال است"
-                        EngineStatus.RUNNING -> "در حال تحلیل و اجرا — حرکت ${state.sessionMoves}، امتیاز ${state.sessionScore}"
-                        EngineStatus.PAUSED -> "موتور متوقف شده است"
-                        EngineStatus.NEEDS_ATTENTION -> state.lastError ?: "نیازمند بررسی"
-                    },
+                    "پنل شناور روی بازی باز می‌شود. موتور فقط از داخل پنل و فقط بعد از ثبت نقاط فعال می‌شود.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.status != EngineStatus.IDLE) {
+                    Text(
+                        "وضعیت موتور: " + when (state.status) {
+                            EngineStatus.RUNNING -> "فعال (${EngineSession.engineName()}) — حرکت ${state.sessionMoves}، امتیاز ${state.sessionScore}"
+                            EngineStatus.PAUSED -> "مکث"
+                            EngineStatus.NEEDS_ATTENTION -> "نیازمند بررسی — ${state.lastError ?: ""}"
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
 
@@ -152,6 +161,10 @@ fun DashboardScreen(
             QuickAction("آزمایش موتور", Modifier.weight(1f), onOpenDiagnostics)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickAction("مدیریت نقاط", Modifier.weight(1f), onOpenPoints)
+            QuickAction("گزارش‌ها", Modifier.weight(1f), onOpenLogs)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickAction("آزمایشگاه", Modifier.weight(1f), onOpenLab)
             QuickAction("مانیتورینگ", Modifier.weight(1f), onOpenMonitoring)
         }
@@ -166,46 +179,27 @@ fun DashboardScreen(
 @Composable
 private fun EnginePowerButton(state: EngineUiState) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val running = state.status != EngineStatus.IDLE
     Box(
         Modifier
             .size(148.dp)
-            .background(
-                if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                CircleShape,
-            )
+            .background(MaterialTheme.colorScheme.primary, CircleShape)
             .clickable {
-                if (running) {
-                    EngineSession.stop()
-                } else {
-                    scope.launch {
-                        com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
-                        val settings = SettingsRepository(context).current()
-                        val repo = ProfileRepository(DatabaseProvider.get(context))
-                        val profile = repo.byId(settings.activeProfileId)
-                        EngineSession.start(
-                            power = profile?.let { runCatching { PowerLevel.valueOf(it.power) }.getOrNull() }
-                                ?: PowerLevel.MEDIUM,
-                            speed = profile?.speed ?: 2,
-                            mode = OperatingMode.AUTOMATIC,
-                            inputMode = InputMode.LIVE,
-                        )
-                    }
-                }
+                // "شروع پنل": opens ONLY the floating panel. No engine, no lab,
+                // no simulator — the engine is started exclusively from the panel.
+                com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
             },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                "⏻",
+                "◉",
                 style = MaterialTheme.typography.headlineMedium,
-                color = if (running) Color.White else MaterialTheme.colorScheme.primary,
+                color = Color.White,
             )
             Text(
-                if (running) "غیرفعال‌سازی" else "فعال‌سازی",
+                "شروع پنل",
                 style = MaterialTheme.typography.labelLarge,
-                color = if (running) Color.White else MaterialTheme.colorScheme.primary,
+                color = Color.White,
             )
         }
     }

@@ -33,6 +33,9 @@ import com.blackblast.agent.engine.OperatingMode
 import com.blackblast.agent.perception.CaptureConsentActivity
 import com.blackblast.agent.perception.ScreenReaderService
 import com.blackblast.engine.PowerLevel
+import com.blackblast.agent.log.AppLogger
+import com.blackblast.agent.log.LogCategory
+import com.blackblast.agent.log.LogLevel
 import com.blackblast.engine.TrayPoint
 import com.blackblast.engine.TraySlotCenters
 import kotlinx.coroutines.CoroutineScope
@@ -79,6 +82,8 @@ class FloatingWindowService : Service() {
         showBubble()
         observeEngine()
         isRunning = true
+        AppLogger.info(LogCategory.PANEL, "FloatingWindowService", "onCreate",
+            "پنل شناور راه‌اندازی شد (حباب روی صفحه قرار گرفت).")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -111,6 +116,8 @@ class FloatingWindowService : Service() {
         removeWindow(captureOverlay); captureOverlay = null
         views = null
         panelShown = false
+        AppLogger.log(LogLevel.INFO, LogCategory.SERVICE, "FloatingWindowService", "closeEverything", "STOPPED",
+            "بستن کامل: موتور متوقف شد، همهٔ پنجره‌های شناور حذف شدند و سرویس پایین می‌آید.")
         stopSelf()
     }
 
@@ -260,6 +267,8 @@ class FloatingWindowService : Service() {
         panel = layout
         views = PanelViews(status, hint, toggle)
         refreshPanel(EngineSession.state.value)
+        AppLogger.log(LogLevel.DEBUG, LogCategory.PANEL, "FloatingWindowService", "showPanel", "OPENED",
+            "پنل اصلی باز شد (سه گزینه: شروع/توقف، مدیریت نقاط، بستن).")
     }
 
     private fun hidePanel() {
@@ -267,6 +276,8 @@ class FloatingWindowService : Service() {
         removeWindow(panel)
         panel = null
         views = null
+        AppLogger.log(LogLevel.DEBUG, LogCategory.PANEL, "FloatingWindowService", "hidePanel", "CLOSED",
+            "پنل اصلی جمع شد (سرویس و حباب فعال می‌مانند).")
     }
 
     private fun button(label: String, onClick: () -> Unit): Button =
@@ -296,9 +307,10 @@ class FloatingWindowService : Service() {
             val missing = missingPrerequisites()
             if (missing != null) {
                 views?.hint?.text = missing
-                // Screen capture consent can be requested without leaving the
-                // game for long: the consent activity is transparent and finishes
-                // immediately after the system dialog.
+                AppLogger.log(LogLevel.WARNING, LogCategory.ENGINE, "FloatingWindowService", "startEngine",
+                    "BLOCKED", "اجرای موتور اصلی انجام نشد — علت: $missing")
+                // Screen capture consent is a transparent system dialog; the game
+                // stays visible underneath.
                 if (missing.contains("دید بازی")) {
                     startActivity(
                         Intent(this@FloatingWindowService, CaptureConsentActivity::class.java)
@@ -310,6 +322,8 @@ class FloatingWindowService : Service() {
             val settings = SettingsRepository(applicationContext).current()
             val repo = ProfileRepository(DatabaseProvider.get(applicationContext))
             val profile = repo.byId(settings.activeProfileId)
+            // The panel can only ever start the MAIN engine (LIVE). The lab
+            // simulator is reachable exclusively from the in-app lab screen.
             EngineSession.start(
                 power = profile?.let { runCatching { PowerLevel.valueOf(it.power) }.getOrNull() }
                     ?: PowerLevel.MEDIUM,
@@ -350,6 +364,7 @@ class FloatingWindowService : Service() {
             EngineStatus.NEEDS_ATTENTION -> "موتور: نیازمند بررسی"
         }
         v.toggle.text = if (state.status == EngineStatus.IDLE) "شروع موتور" else "توقف موتور"
+        state.liveHint?.let { v.hint.text = it }
     }
 
     // -------------------------------------------------------- points capture
@@ -491,9 +506,15 @@ class FloatingWindowService : Service() {
             ),
         )
         captureOverlay = root
+        AppLogger.log(LogLevel.INFO, LogCategory.POINTS, "FloatingWindowService", "captureStart", "STARTED",
+            "حالت ثبت نقاط روی همان صفحهٔ فعلی باز شد (بدون خروج از بازی).")
     }
 
-    /** Validates and persists the three captured points, then returns to the panel. */
+    /**
+     * Persists the captured points, re-reads them from storage and verifies.
+     * "ثبت شد" is shown ONLY when the read-back matches; storage failures show
+     * the real error per point.
+     */
     private suspend fun finishCapture(taps: List<Pair<Float, Float>>) {
         val metrics = resources.displayMetrics
         @Suppress("DEPRECATION")
@@ -508,23 +529,71 @@ class FloatingWindowService : Service() {
         )
         if (!tray.isValid()) {
             EngineSession.submitEvent("ثبت نقاط نامعتبر بود: سه نقطه باید جدا و روی صفحه باشند.")
-        } else {
-            TrayPointsStore(applicationContext).save(
-                tray.points, tray.screenW, tray.screenH, tray.rotation,
-            )
-            EngineSession.submitEvent("نقاط سه قطعه ذخیره شد: ${tray.describe()}")
+            AppLogger.log(LogLevel.WARNING, LogCategory.POINTS, "FloatingWindowService", "captureValidate",
+                "INVALID", "اعتبارسنجی هندسی ناموفق: ${tray.describe()}")
+            showCaptureResult(null, emptyList(), "نامعتبر — سه نقطه باید جدا و روی صفحه باشند")
+            return
         }
-        // Show confirmation briefly, then restore the panel.
-        captureOverlay?.let { overlay ->
-            val check = TextView(this).apply {
-                text = if (tray.isValid()) "✓ ثبت شد" else "نامعتبر — دوباره تلاش کنید"
-                textSize = 18f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setBackgroundColor(if (tray.isValid()) Color.parseColor("#CC1C6B3C") else Color.parseColor("#CC8A4B0F"))
+        val t0 = System.nanoTime()
+        val results = TrayPointsStore(applicationContext)
+            .saveAndVerify(tray.points, tray.screenW, tray.screenH, tray.rotation)
+        val durationMs = (System.nanoTime() - t0) / 1_000_000
+        val allVerified = results.all { it.verified }
+        val lines = results.map { r ->
+            val n = r.index + 1
+            when {
+                r.verified -> "نقطهٔ $n: ذخیره و تأیید شد"
+                r.saved -> "نقطهٔ $n: ذخیره شد اما تأیید نشد — ${r.error}"
+                else -> "نقطهٔ $n: خطای ذخیره‌سازی — ${r.error}"
             }
-            overlay.addView(check, FrameLayout.LayoutParams(-1, dp(72)).apply { gravity = Gravity.CENTER })
-            delay(1100)
+        }
+        for (r in results) {
+            AppLogger.log(
+                if (r.verified) LogLevel.INFO else LogLevel.ERROR,
+                LogCategory.STORAGE, "TrayPointsStore", "saveAndVerify",
+                if (r.verified) "VERIFIED" else "FAILED",
+                "نقطهٔ ${r.index + 1}: (${tray.points[r.index].x}, ${tray.points[r.index].y})",
+                durationMs = durationMs, error = r.error,
+            )
+        }
+        if (allVerified) {
+            EngineSession.submitEvent("نقاط سه قطعه ذخیره و تأیید شد: ${tray.describe()}")
+        } else {
+            EngineSession.submitEvent("ذخیره‌سازی نقاط کامل تأیید نشد؛ جزئیات در گزارش‌ها.")
+        }
+        showCaptureResult(allVerified, lines, if (allVerified) "✓ هر سه نقطه ذخیره و تأیید شد" else "ذخیره‌سازی ناقص — دوباره تلاش کنید")
+    }
+
+    /** Shows the verification verdict on the overlay, then returns to the panel. */
+    private suspend fun showCaptureResult(allVerified: Boolean?, lines: List<String>, headline: String) {
+        captureOverlay?.let { overlay ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = roundedBackground(
+                    when {
+                        allVerified == true -> Color.parseColor("#CC1C6B3C")
+                        allVerified == null -> Color.parseColor("#CC8A4B0F")
+                        else -> Color.parseColor("#CCB3261E")
+                    }, 16f,
+                )
+                TextView(this@FloatingWindowService).apply {
+                    text = headline
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                }.also { addView(it) }
+                lines.forEach { line ->
+                    TextView(this@FloatingWindowService).apply {
+                        text = line
+                        textSize = 13f
+                        setTextColor(Color.WHITE)
+                        setPadding(0, dp(4), 0, 0)
+                    }.also { addView(it) }
+                }
+            }
+            overlay.addView(card, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
+            delay(1600)
         }
         removeWindow(captureOverlay)
         captureOverlay = null

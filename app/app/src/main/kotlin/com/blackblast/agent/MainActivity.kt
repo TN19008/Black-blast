@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,6 +30,8 @@ import com.blackblast.agent.ui.BlackBlastTheme
 import com.blackblast.agent.ui.DashboardScreen
 import com.blackblast.agent.ui.DiagnosticsScreen
 import com.blackblast.agent.ui.LabScreen
+import com.blackblast.agent.ui.LogsScreen
+import com.blackblast.agent.ui.PointsManagementScreen
 import com.blackblast.agent.ui.MonitoringScreen
 import com.blackblast.agent.ui.OnboardingScreen
 import com.blackblast.agent.ui.ProfilesScreen
@@ -53,6 +56,7 @@ private val navItems = listOf(
     NavItem("dashboard", "داشبورد", Icons.Filled.Home),
     NavItem("lab", "آزمایشگاه", Icons.Filled.Star),
     NavItem("profiles", "پروفایل‌ها", Icons.Filled.Person),
+    NavItem("logs", "گزارش‌ها", Icons.Filled.List),
     NavItem("settings", "تنظیمات", Icons.Filled.Settings),
 )
 
@@ -99,10 +103,18 @@ fun AppRoot() {
                     onOpenDiagnostics = { navController.navigate("diagnostics") },
                     onOpenMonitoring = { navController.navigate("monitoring") },
                     onOpenLab = { navController.navigate("lab") },
+                    onOpenPoints = { navController.navigate("points") },
+                    onOpenLogs = { navController.navigate("logs") },
                 )
             }
             composable("lab") {
                 LabScreen(onBack = { navController.popBackStack() })
+            }
+            composable("logs") {
+                LogsScreen(onBack = { navController.popBackStack() })
+            }
+            composable("points") {
+                PointsManagementScreen(onBack = { navController.popBackStack() })
             }
             composable("profiles") {
                 ProfilesScreen(onBack = { navController.popBackStack() })

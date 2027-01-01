@@ -28,6 +28,8 @@ data class ControlPointEntity(
     val pointId: String,
     val x: Float,
     val y: Float,
+    /** Epoch millis of the last successful registration of this point. */
+    val updatedAt: Long = 0,
 )
 
 /** One recorded engine session. */
@@ -72,6 +74,9 @@ interface ControlPointDao {
 
     @Query("DELETE FROM control_points WHERE profileId = :profileId")
     suspend fun clearFor(profileId: Long)
+
+    @Query("DELETE FROM control_points WHERE profileId = :profileId AND pointId = :pointId")
+    suspend fun deletePoint(profileId: Long, pointId: String)
 }
 
 @Dao
@@ -88,7 +93,7 @@ interface SessionReportDao {
 
 @Database(
     entities = [ProfileEntity::class, ControlPointEntity::class, SessionReportEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

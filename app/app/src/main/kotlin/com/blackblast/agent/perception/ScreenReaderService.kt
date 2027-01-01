@@ -21,6 +21,9 @@ import android.util.DisplayMetrics
 import com.blackblast.agent.MainActivity
 import com.blackblast.agent.data.TrayPointsStore
 import com.blackblast.agent.engine.EngineSession
+import com.blackblast.agent.log.AppLogger
+import com.blackblast.agent.log.LogCategory
+import com.blackblast.agent.log.LogLevel
 import com.blackblast.agent.engine.PerceptionState
 import com.blackblast.engine.BoardLocator
 import com.blackblast.engine.BoardRect
@@ -64,6 +67,7 @@ class ScreenReaderService : Service() {
     @Volatile
     private var cachedBoard: BoardRect? = null
     private var frameCounter = 0
+    private var boardSeenLogged = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -100,6 +104,8 @@ class ScreenReaderService : Service() {
         }, null)
         loopJob = scope.launch { readLoop() }
         EngineSession.submitEvent("دید بازی فعال شد.")
+        AppLogger.log(LogLevel.INFO, LogCategory.INPUT, "ScreenReaderService", "onCreate", "SUCCESS",
+            "دید بازی (MediaProjection) فعال شد — خواندن صفحه آغاز می‌شود.")
     }
 
     private suspend fun readLoop() {
@@ -193,6 +199,16 @@ class ScreenReaderService : Service() {
             if (piece != null) matched++
             centroids += centroidOf(cx, cy, cell, sampler)
         }
+        if (rect != null && !boardSeenLogged) {
+            boardSeenLogged = true
+            AppLogger.log(LogLevel.INFO, LogCategory.INPUT, "ScreenReaderService", "boardDetect", "DETECTED",
+                "صفحهٔ بازی شناسایی شد: چپ=${"%.0f".format(rect.left)} بالا=${"%.0f".format(rect.top)} " +
+                    "خانه=${"%.1f".format(rect.cellSize)}px — قطعات شناسایی‌شده: $matched از ۳")
+        } else if (rect == null && boardSeenLogged) {
+            boardSeenLogged = false
+            AppLogger.log(LogLevel.WARNING, LogCategory.INPUT, "ScreenReaderService", "boardDetect", "LOST",
+                "صفحهٔ بازی دیگر شناسایی نمی‌شود (بازی بسته یا صفحه عوض شده است).")
+        }
         val confidence = (matched / 3f) * 0.5f + (if (rect != null) 0.5f else 0f)
         EngineSession.submitPerception(
             PerceptionState(
@@ -276,6 +292,8 @@ class ScreenReaderService : Service() {
     }
 
     override fun onDestroy() {
+        AppLogger.log(LogLevel.INFO, LogCategory.INPUT, "ScreenReaderService", "onDestroy", "STOPPED",
+            "دید بازی متوقف شد.")
         isRunning = false
         loopJob?.cancel()
         virtualDisplay?.release()
