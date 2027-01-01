@@ -2,8 +2,11 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp")
 }
+
+// KSP is resolved from the root buildscript classpath (Maven Central mirror)
+// to avoid plugin-portal rate limits on shared CI runners.
+apply(plugin = "com.google.devtools.ksp")
 
 android {
     namespace = "com.blackblast.agent"
