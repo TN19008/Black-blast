@@ -43,3 +43,6 @@ This file is updated during the project; experiences, errors and solutions are l
 - جریان CI طبق اسکیل `ci-cd-and-automation`: دروازهٔ کیفیت — تست موتور → تست اپ → ساخت APK → انتشار در Release.
 - توکن هرگز در ریپو ذخیره نمی‌شود؛ فقط در زمان اجرا از فایل محلی خوانده می‌شود و askpass آن را در حافظه نگه می‌دارد.
 - (نتایج اجرای Actions بعد از تکمیل بیلد در همین فایل ثبت می‌شود.)
+- **چرخه‌های دیباگ CI (۴ بار):** ① نام پروژهٔ includeBuild با مختصات وابستگی نمی‌خواند (`blackblast-engine` در برابر `com.blackblast:engine`) → نام به `engine` تغییر کرد. ② محدودیت نرخ Maven Central روی رانرهای اشتراکی → mirror در settings اضافه شد. ③ marker پلاگین KSP روی Plugin Portal در دسترس نبود → بارگذاری KSP از buildscript classpath (Maven Central). ④ `apply(plugin=...)` نوع‌امن نیست → استفاده از `add("ksp", ...)`. **تجربه:** برای پلاگین‌های خارج از portal، classpath buildscript قابل‌اتکاتر از plugin marker است.
+- **نصب SDK لوکال برای دیباگ سریع‌تر:** با Android cmdline-tools + JDK 17، بیلد کامل APK در سندباکس انجام شد و ۴ خطای کامپایل واقعی (nullability، import اشتباه، `remember` جاافتاده) قبل از CI بعدی رفع شدند؛ دورهای CI از ۴ بار تلاش به موفقیت رسید. **تجربه:** وقتی چرخهٔ CI کند است، محیط بیلد لوکال بساز؛ هزینهٔ اولیهٔ آن از چند شکست CI کمتر است.
+- **نتیجهٔ نهایی CI:** run 53133502867 — موفق؛ APK در Release با تگ `latest` منتشر شد و لینک دانلود مستقیم تأیید شد.
