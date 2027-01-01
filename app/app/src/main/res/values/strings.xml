@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Black Blast AI</string>
+    <string name="accessibility_description">برای ارسال حرکت‌های موتور به بازی، این سرویس فقط از قابلیت رسمی ژستور اندروید استفاده می‌کند. با توقف موتور، هیچ ورودی ارسال نمی‌شود.</string>
+</resources>

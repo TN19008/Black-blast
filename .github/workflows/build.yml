@@ -1,0 +1,67 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  engine-tests:
+    name: Engine unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run engine tests
+        working-directory: engine
+        run: ./gradlew test --console=plain
+
+  build-apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    needs: engine-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run app unit tests
+        working-directory: app
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+      - name: Build release APK (debug-signed)
+        working-directory: app
+        run: ./gradlew :app:assembleRelease --console=plain
+      - name: Rename APK
+        run: |
+          mv app/app/build/outputs/apk/release/app-release.apk BlackBlast-AI-v1.0.0.apk
+          ls -lh BlackBlast-AI-v1.0.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlackBlast-AI-apk
+          path: BlackBlast-AI-v1.0.0.apk
+          retention-days: 30
+      - name: Publish to GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Black Blast AI — latest build
+          body: |
+            آخرین نسخهٔ ساخته‌شدهٔ خودکار از شاخهٔ main.
+            Latest automated build from the main branch.
+
+            - نسخه / Version: 1.0.0
+            - بیلد / Build: ${{ github.run_number }}
+            - commit: ${{ github.sha }}
+          files: BlackBlast-AI-v1.0.0.apk
+          make_latest: true
