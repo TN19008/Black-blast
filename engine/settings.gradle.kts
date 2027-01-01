@@ -1,1 +1,1 @@
-rootProject.name = "blackblast-engine"
+rootProject.name = "engine"
