@@ -26,11 +26,6 @@
         </activity>
 
         <activity
-            android:name=".ui.PointsCaptureActivity"
-            android:exported="false"
-            android:theme="@style/Theme.BlackBlast.Translucent" />
-
-        <activity
             android:name=".perception.CaptureConsentActivity"
             android:exported="false"
             android:theme="@style/Theme.BlackBlast.Translucent" />

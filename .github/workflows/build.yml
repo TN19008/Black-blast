@@ -43,12 +43,12 @@ jobs:
         run: ./gradlew :app:assembleRelease --console=plain
       - name: Rename APK
         run: |
-          mv app/app/build/outputs/apk/release/app-release.apk BlackBlast-AI-v1.1.0.apk
-          ls -lh BlackBlast-AI-v1.1.0.apk
+          mv app/app/build/outputs/apk/release/app-release.apk BlackBlast-AI-v1.2.0.apk
+          ls -lh BlackBlast-AI-v1.2.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: BlackBlast-AI-apk
-          path: BlackBlast-AI-v1.1.0.apk
+          path: BlackBlast-AI-v1.2.0.apk
           retention-days: 30
       - name: Publish to GitHub Release
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -60,8 +60,8 @@ jobs:
             آخرین نسخهٔ ساخته‌شدهٔ خودکار از شاخهٔ main.
             Latest automated build from the main branch.
 
-            - نسخه / Version: 1.1.0
+            - نسخه / Version: 1.2.0
             - بیلد / Build: ${{ github.run_number }}
             - commit: ${{ github.sha }}
-          files: BlackBlast-AI-v1.1.0.apk
+          files: BlackBlast-AI-v1.2.0.apk
           make_latest: true

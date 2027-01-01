@@ -19,14 +19,14 @@ import android.os.Build
 import android.os.IBinder
 import android.util.DisplayMetrics
 import com.blackblast.agent.MainActivity
-import com.blackblast.agent.data.DatabaseProvider
-import com.blackblast.agent.data.ProfileRepository
-import com.blackblast.agent.data.SettingsRepository
-import com.blackblast.agent.engine.Calibration
+import com.blackblast.agent.data.TrayPointsStore
 import com.blackblast.agent.engine.EngineSession
 import com.blackblast.agent.engine.PerceptionState
+import com.blackblast.engine.BoardLocator
+import com.blackblast.engine.BoardRect
 import com.blackblast.engine.Perception
 import com.blackblast.engine.Piece
+import com.blackblast.engine.TraySlotCenters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,8 +41,11 @@ import kotlinx.coroutines.withContext
  * Reads the real game screen through MediaProjection (user consent required)
  * and publishes board + tray readings to the engine session.
  *
- * The projection runs at half resolution to keep memory and CPU low; all
- * sampling is done in bitmap coordinates derived from the saved calibration.
+ * Geometry model:
+ *  - the three tray-slot centres come from the points the user registered
+ *    (stored in Room and validated against the current screen);
+ *  - the board rectangle is auto-detected from the captured frame with
+ *    [BoardLocator] and cached between frames.
  */
 class ScreenReaderService : Service() {
 
@@ -55,6 +58,12 @@ class ScreenReaderService : Service() {
     private var bitmapH = 0
     private var scaleX = 1f
     private var scaleY = 1f
+    private var screenW = 0
+    private var screenH = 0
+
+    @Volatile
+    private var cachedBoard: BoardRect? = null
+    private var frameCounter = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,10 +79,12 @@ class ScreenReaderService : Service() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = manager.getMediaProjection(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, data)
         val metrics: DisplayMetrics = resources.displayMetrics
-        bitmapW = (metrics.widthPixels / 2).coerceAtLeast(320)
-        bitmapH = (metrics.heightPixels / 2).coerceAtLeast(320)
-        scaleX = bitmapW.toFloat() / metrics.widthPixels
-        scaleY = bitmapH.toFloat() / metrics.heightPixels
+        screenW = metrics.widthPixels
+        screenH = metrics.heightPixels
+        bitmapW = (screenW / 2).coerceAtLeast(320)
+        bitmapH = (screenH / 2).coerceAtLeast(320)
+        scaleX = bitmapW.toFloat() / screenW
+        scaleY = bitmapH.toFloat() / screenH
         imageReader = ImageReader.newInstance(bitmapW, bitmapH, PixelFormat.RGBA_8888, 2)
         virtualDisplay = projection?.createVirtualDisplay(
             "blackblast-reader",
@@ -88,7 +99,7 @@ class ScreenReaderService : Service() {
             }
         }, null)
         loopJob = scope.launch { readLoop() }
-        log("دید بازی فعال شد.")
+        EngineSession.submitEvent("دید بازی فعال شد.")
     }
 
     private suspend fun readLoop() {
@@ -131,38 +142,65 @@ class ScreenReaderService : Service() {
     }.getOrNull()
 
     private suspend fun analyze(bitmap: Bitmap) = withContext(Dispatchers.Default) {
-        val cal = calibration() ?: run {
+        val tray = TrayPointsStore(applicationContext)
+            .loadValid(screenW, screenH, currentRotation())
+        if (tray == null) {
             EngineSession.submitPerception(
-                PerceptionState(board = null, confidence = 0f, timestamp = System.currentTimeMillis()),
+                PerceptionState(
+                    board = null,
+                    confidence = 0f,
+                    timestamp = System.currentTimeMillis(),
+                ),
             )
             return@withContext
         }
+
         val sampler: (Float, Float) -> Int? = { x, y ->
             val px = (x * scaleX).toInt()
             val py = (y * scaleY).toInt()
             if (px in 0 until bitmapW && py in 0 until bitmapH) bitmap.getPixel(px, py) else null
         }
-        val board = Perception.readBoard { r, c ->
-            val (cx, cy) = cal.cellCenter(r, c)
-            sampler(cx, cy)
+
+        // Board detection: cached, re-detected periodically or when missing.
+        frameCounter++
+        if (cachedBoard == null || frameCounter % 20 == 0) {
+            cachedBoard = BoardLocator.detect(screenW, screenH) { nx, ny ->
+                val px = (nx * bitmapW).toInt()
+                val py = (ny * bitmapH).toInt()
+                if (px in 0 until bitmapW && py in 0 until bitmapH) bitmap.getPixel(px, py) else null
+            }
         }
+        val rect = cachedBoard
+
+        val board = if (rect != null) {
+            Perception.readBoard { r, c ->
+                val (cx, cy) = rect.cellCenter(r, c)
+                sampler(cx, cy)
+            }
+        } else {
+            null
+        }
+
         val pieces = ArrayList<Piece?>(3)
         val centroids = ArrayList<Pair<Float, Float>?>(3)
         var matched = 0
         for (slot in 0 until 3) {
-            val (cx, cy) = cal.trayCenter(slot)
-            val cells = Perception.trayCells(cx, cy, cal.cellSize, sampler)
+            val (cx, cy) = tray.points[slot].let { it.x to it.y }
+            val cell = rect?.cellSize ?: tray.averageSpacing() / 2.6f
+            val cells = Perception.trayCells(cx, cy, cell, sampler)
             val piece = Perception.matchPiece(cells)
             pieces += piece
             if (piece != null) matched++
-            centroids += centroidOf(cx, cy, cal.cellSize, sampler)
+            centroids += centroidOf(cx, cy, cell, sampler)
         }
-        val confidence = (matched / 3f) * 0.9f + 0.1f
+        val confidence = (matched / 3f) * 0.5f + (if (rect != null) 0.5f else 0f)
         EngineSession.submitPerception(
             PerceptionState(
                 board = board,
                 pieces = pieces,
                 centroids = centroids,
+                boardRect = rect,
+                slots = tray.points.map { it.x to it.y },
                 confidence = confidence,
                 timestamp = System.currentTimeMillis(),
             ),
@@ -194,19 +232,9 @@ class ScreenReaderService : Service() {
         return if (count > 12) (sumX / count) to (sumY / count) else null
     }
 
-    private suspend fun calibration(): Calibration? {
-        val settings = SettingsRepository(applicationContext).current()
-        if (settings.activeProfileId == 0L) return null
-        val repo = ProfileRepository(DatabaseProvider.get(applicationContext))
-        val pts = repo.pointsFor(settings.activeProfileId).associateBy { it.pointId }
-        val a = pts["A"] ?: return null
-        val b = pts["B"] ?: return null
-        val c = pts["C"] ?: return null
-        val metrics = resources.displayMetrics
+    private fun currentRotation(): Int {
         @Suppress("DEPRECATION")
-        val rotation = (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
-        val cal = Calibration(a.x, a.y, b.x, b.y, c.x, c.y, metrics.widthPixels, metrics.heightPixels, rotation)
-        return if (cal.isValid()) cal else null
+        return (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
     }
 
     private fun startForegroundWithNotification() {
@@ -254,7 +282,7 @@ class ScreenReaderService : Service() {
         projection?.stop()
         imageReader?.close()
         scope.cancel()
-        log("دید بازی غیرفعال شد.")
+        EngineSession.submitEvent("دید بازی غیرفعال شد.")
         super.onDestroy()
     }
 
@@ -284,10 +312,6 @@ class ScreenReaderService : Service() {
             context.startService(
                 Intent(context, ScreenReaderService::class.java).setAction(ACTION_STOP),
             )
-        }
-
-        private fun log(message: String) {
-            EngineSession.submitEvent(message)
         }
     }
 }

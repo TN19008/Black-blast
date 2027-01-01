@@ -37,12 +37,15 @@ data class LabState(
     val lines: Int = 0,
 )
 
-/** A drag the input path must perform on the real game. */
+/** A drag the input path must perform on the real game, in screen pixels. */
 data class DragRequest(
     val slot: Int,
     val row: Int,
     val col: Int,
-    val startOverride: Pair<Float, Float>?,
+    val startX: Float,
+    val startY: Float,
+    val endX: Float,
+    val endY: Float,
 )
 
 /** Latest reading of the real game screen. */
@@ -52,6 +55,10 @@ data class PerceptionState(
     val pieces: List<Piece?> = listOf(null, null, null),
     /** Detected pixel centroid of each slot's blocks, for reliable dragging. */
     val centroids: List<Pair<Float, Float>?> = listOf(null, null, null),
+    /** Auto-detected board rectangle (screen pixels). */
+    val boardRect: com.blackblast.engine.BoardRect? = null,
+    /** Registered tray slot centres (screen pixels). */
+    val slots: List<Pair<Float, Float>> = emptyList(),
     val confidence: Float = 0f,
     val timestamp: Long = 0,
 )
@@ -368,11 +375,27 @@ object EngineSession {
 
         val move = plan.firstMove!!
         val slot = slots[move.pieceIndex].first
+        val rect = perception.boardRect ?: run {
+            logEvent("صفحهٔ بازی هنوز شناسایی نشده است؛ در حال انتظار…")
+            delay(700)
+            return
+        }
+        val (endX, endY) = rect.cellCenter(move.row, move.col)
+        val start = perception.centroids.getOrNull(slot)
+            ?: perception.slots.getOrNull(slot)
+            ?: run {
+                logEvent("مختصات جایگاه قطعه در دسترس نیست.")
+                delay(500)
+                return
+            }
         val request = DragRequest(
             slot = slot,
             row = move.row,
             col = move.col,
-            startOverride = perception.centroids.getOrNull(slot),
+            startX = start.first,
+            startY = start.second,
+            endX = endX,
+            endY = endY,
         )
         val dispatcher = gestureDispatcher
         val applied = if (dispatcher == null) {

@@ -73,30 +73,32 @@ class Diagnostics(private val context: Context) {
     }
 
     private suspend fun checkPoints(): CheckResult = try {
-        val repo = ProfileRepository(DatabaseProvider.get(context))
-        val settings = com.blackblast.agent.data.SettingsRepository(context).current()
-        val profileId = settings.activeProfileId
-        if (profileId == 0L) {
-            CheckResult("points", "بررسی اعتبار نقاط", CheckStatus.NOT_RUN, "هنوز پروفایل فعالی انتخاب نشده است.")
-        } else {
-            val pts = repo.pointsFor(profileId).associateBy { it.pointId }
-            val a = pts["A"]; val b = pts["B"]; val c = pts["C"]
-            if (a == null || b == null || c == null) {
-                CheckResult("points", "بررسی اعتبار نقاط", CheckStatus.NOT_RUN, "سه نقطهٔ کنترلی هنوز ثبت نشده‌اند.")
-            } else {
-                val metrics = context.resources.displayMetrics
-                @Suppress("DEPRECATION")
-                val rotation = (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
-                val cal = Calibration(a.x, a.y, b.x, b.y, c.x, c.y, metrics.widthPixels, metrics.heightPixels, rotation)
-                if (cal.isValid()) {
-                    CheckResult("points", "بررسی اعتبار نقاط", CheckStatus.PASS, "کالیبراسیون معتبر است. ${cal.describe()}")
+        val store = com.blackblast.agent.data.TrayPointsStore(context)
+        val metrics = context.resources.displayMetrics
+        @Suppress("DEPRECATION")
+        val rotation = (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager)
+            .defaultDisplay.rotation
+        val raw = store.rawPoints()
+        when {
+            raw.size != 3 ->
+                CheckResult("points", "بررسی نقاط سه قطعه", CheckStatus.NOT_RUN, "نقاط هنوز ثبت نشده‌اند (۳ از ۳ لازم است).")
+            else -> {
+                val tray = store.loadValid(metrics.widthPixels, metrics.heightPixels, rotation)
+                if (tray != null) {
+                    CheckResult(
+                        "points", "بررسی نقاط سه قطعه", CheckStatus.PASS,
+                        "نقاط معتبر و هماهنگ با صفحه هستند. ${tray.describe()}",
+                    )
                 } else {
-                    CheckResult("points", "بررسی اعتبار نقاط", CheckStatus.FAIL, "کالیبراسیون نامعتبر است؛ نقاط را دوباره ثبت کنید.")
+                    CheckResult(
+                        "points", "بررسی نقاط سه قطعه", CheckStatus.FAIL,
+                        "نقاط ذخیره‌شده با وضعیت فعلی صفحه (اندازه/چرخش) هماهنگ نیستند؛ دوباره ثبت کنید.",
+                    )
                 }
             }
         }
     } catch (e: Exception) {
-        CheckResult("points", "بررسی اعتبار نقاط", CheckStatus.FAIL, "خطا: ${e.message}")
+        CheckResult("points", "بررسی نقاط سه قطعه", CheckStatus.FAIL, "خطا: ${e.message}")
     }
 
     private fun checkResources(): CheckResult = try {
@@ -160,10 +162,10 @@ class Diagnostics(private val context: Context) {
                     "reader", "آزمایش دید بازی", CheckStatus.NOT_RUN,
                     "سرویس خواندن صفحه فعال نیست. برای بازی واقعی، «فعال‌سازی دید بازی» را بزنید.",
                 )
-            fresh && perception!!.board != null ->
+            fresh && perception!!.board != null && perception.boardRect != null ->
                 CheckResult(
                     "reader", "آزمایش دید بازی", CheckStatus.PASS,
-                    "صفحهٔ بازی خوانده می‌شود (اطمینان تشخیص: ${(perception!!.confidence * 100).toInt()}٪).",
+                    "صفحهٔ بازی شناسایی و خوانده می‌شود (اطمینان: ${(perception!!.confidence * 100).toInt()}٪).",
                 )
             else ->
                 CheckResult(

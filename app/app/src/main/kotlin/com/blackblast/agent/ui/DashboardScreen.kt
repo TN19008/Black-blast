@@ -189,8 +189,7 @@ private fun EnginePowerButton(state: EngineUiState) {
                                 ?: PowerLevel.MEDIUM,
                             speed = profile?.speed ?: 2,
                             mode = OperatingMode.AUTOMATIC,
-                            inputMode = profile?.let { runCatching { InputMode.valueOf(it.inputMode) }.getOrNull() }
-                                ?: InputMode.LAB,
+                            inputMode = InputMode.LIVE,
                         )
                     }
                 }
@@ -294,19 +293,17 @@ private fun RealGameCard() {
                 hasPoints.value = repo.pointsFor(settings.activeProfileId).size == 3
             }
             PrerequisiteRow(
-                title = "۳. کالیبراسیون سه نقطه (A، B، C روی صفحهٔ بازی)",
+                title = "۳. ثبت محل سه قطعهٔ پایین بازی (از پنل شناور، روی بازی)",
                 granted = hasPoints.value == true,
-                actionLabel = "ثبت نقاط",
+                actionLabel = "شروع پنل",
             ) {
-                context.startActivity(
-                    android.content.Intent(context, com.blackblast.agent.ui.PointsCaptureActivity::class.java)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
             }
 
             Text(
-                "نکته: بعد از فعال‌کردن همهٔ موارد، بازی Block Blast را باز کنید و موتور را فعال کنید. " +
-                    "پنل شناور روی بازی ظاهر می‌شود.",
+                "نکته: بازی Block Blast را باز کنید؛ پنل شناور روی بازی ظاهر می‌شود. " +
+                    "از پنل، «مدیریت نقاط» را بزنید و محل سه قطعهٔ پایین بازی را لمس کنید — بدون خروج از بازی. " +
+                    "سپس «شروع موتور» را بزنید.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

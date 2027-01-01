@@ -13,7 +13,7 @@ object DatabaseProvider {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "blackblast.db",
-            ).build().also { instance = it }
+            ).fallbackToDestructiveMigration().build().also { instance = it }
         }
 }
 
@@ -49,7 +49,7 @@ class ProfileRepository(private val db: AppDatabase) {
                 name = "پروفایل اصلی",
                 power = "MEDIUM",
                 speed = 2,
-                inputMode = "LAB",
+                inputMode = "LIVE",
                 analysisLevel = 1,
                 lastUsed = System.currentTimeMillis(),
             ),

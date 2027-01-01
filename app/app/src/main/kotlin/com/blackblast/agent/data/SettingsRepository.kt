@@ -25,6 +25,10 @@ data class AppSettings(
     val activeProfileId: Long = 0L,
     val onboardingDone: Boolean = false,
     val language: String = "fa",
+    /** Screen metrics the tray points were captured with (validation). */
+    val calibScreenW: Int = 0,
+    val calibScreenH: Int = 0,
+    val calibRotation: Int = 0,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -36,6 +40,9 @@ class SettingsRepository(private val context: Context) {
         val ACTIVE_PROFILE = longPreferencesKey("active_profile")
         val ONBOARDING = booleanPreferencesKey("onboarding_done")
         val LANG = stringPreferencesKey("language")
+        val CALIB_W = intPreferencesKey("calib_screen_w")
+        val CALIB_H = intPreferencesKey("calib_screen_h")
+        val CALIB_ROT = intPreferencesKey("calib_rotation")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -47,6 +54,9 @@ class SettingsRepository(private val context: Context) {
             activeProfileId = p[Keys.ACTIVE_PROFILE] ?: 0L,
             onboardingDone = p[Keys.ONBOARDING] ?: false,
             language = p[Keys.LANG] ?: "fa",
+            calibScreenW = p[Keys.CALIB_W] ?: 0,
+            calibScreenH = p[Keys.CALIB_H] ?: 0,
+            calibRotation = p[Keys.CALIB_ROT] ?: 0,
         )
     }
 
@@ -59,4 +69,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setActiveProfile(id: Long) = context.dataStore.edit { it[Keys.ACTIVE_PROFILE] = id }
     suspend fun setOnboardingDone(done: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING] = done }
     suspend fun setLanguage(lang: String) = context.dataStore.edit { it[Keys.LANG] = lang }
+
+    /** Persists the screen metrics the tray points were captured with. */
+    suspend fun setCalibrationMetrics(w: Int, h: Int, rotation: Int) =
+        context.dataStore.edit {
+            it[Keys.CALIB_W] = w
+            it[Keys.CALIB_H] = h
+            it[Keys.CALIB_ROT] = rotation
+        }
 }

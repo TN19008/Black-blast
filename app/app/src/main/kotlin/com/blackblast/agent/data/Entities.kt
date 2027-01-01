@@ -88,7 +88,7 @@ interface SessionReportDao {
 
 @Database(
     entities = [ProfileEntity::class, ControlPointEntity::class, SessionReportEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
