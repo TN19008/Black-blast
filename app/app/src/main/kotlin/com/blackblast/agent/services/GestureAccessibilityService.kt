@@ -11,7 +11,7 @@ import com.blackblast.agent.data.SettingsRepository
 import com.blackblast.agent.engine.Calibration
 import com.blackblast.agent.engine.EngineSession
 import com.blackblast.engine.Move
-import com.blackblast.engine.LabState
+import com.blackblast.agent.engine.LabState
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 

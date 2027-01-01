@@ -10,10 +10,6 @@ application {
     mainClass.set("com.blackblast.engine.BenchmarkKt")
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
     testImplementation(kotlin("test"))
 }

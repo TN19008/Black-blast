@@ -224,7 +224,7 @@ object EngineSession {
                 // Test mode: analyse and display the suggestion without executing it.
                 publish(plan, stats, latencyMs, applied = false)
             } else {
-                val move = plan.firstMove
+                val move = plan.firstMove ?: return
                 val applied = if (s.inputMode == InputMode.LIVE) {
                     val dispatcher = gestureDispatcher
                     if (dispatcher == null) {
