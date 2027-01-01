@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.random.Random
 
 enum class EngineStatus { IDLE, RUNNING, PAUSED, NEEDS_ATTENTION }
@@ -34,6 +37,25 @@ data class LabState(
     val lines: Int = 0,
 )
 
+/** A drag the input path must perform on the real game. */
+data class DragRequest(
+    val slot: Int,
+    val row: Int,
+    val col: Int,
+    val startOverride: Pair<Float, Float>?,
+)
+
+/** Latest reading of the real game screen. */
+data class PerceptionState(
+    val board: ULong? = null,
+    /** Pieces by tray slot index (null = not recognised). */
+    val pieces: List<Piece?> = listOf(null, null, null),
+    /** Detected pixel centroid of each slot's blocks, for reliable dragging. */
+    val centroids: List<Pair<Float, Float>?> = listOf(null, null, null),
+    val confidence: Float = 0f,
+    val timestamp: Long = 0,
+)
+
 /** Everything the UI needs to render the engine. All numbers are real. */
 data class EngineUiState(
     val status: EngineStatus = EngineStatus.IDLE,
@@ -42,6 +64,7 @@ data class EngineUiState(
     val power: PowerLevel = PowerLevel.MEDIUM,
     val speed: Int = 2,
     val lab: LabState = LabState(),
+    val perception: PerceptionState? = null,
     val lastPlan: Plan? = null,
     val lastLatencyMs: Long = 0,
     val stats: SearchStats = SearchStats(),
@@ -55,6 +78,8 @@ data class EngineUiState(
     val lastError: String? = null,
     val runningSince: Long = 0,
     val decisionsPerMinute: Double = 0.0,
+    /** Timestamped human-readable engine events (newest last), shown in the UI. */
+    val events: List<String> = emptyList(),
 )
 
 /** Speed levels: index 0 (slowest) .. 4 (fastest). */
@@ -77,8 +102,8 @@ object PowerBudgets {
 
 /**
  * The runtime bridge between the AI engine and the app. It owns the engine
- * loop, exposes an immutable [EngineUiState] stream and persists session
- * reports through [reportSink].
+ * loop, exposes an immutable [EngineUiState] stream, records a small event log
+ * and persists session reports through [reportSink].
  */
 object EngineSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -89,12 +114,43 @@ object EngineSession {
     private var agent: PredictiveAgent? = null
     private var agentPower: PowerLevel? = null
     private val rng = Random(System.currentTimeMillis())
+    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     /** Called with a finished session report; set by the Application layer. */
     var reportSink: (suspend (com.blackblast.agent.data.SessionReportEntity) -> Unit)? = null
 
-    /** Executes a drag for LIVE mode; returns false when input is unavailable. */
-    var gestureDispatcher: (suspend (com.blackblast.engine.Move, LabState) -> Boolean)? = null
+    /** Executes a real drag on the game; set by the Accessibility service. */
+    var gestureDispatcher: (suspend (DragRequest) -> Boolean)? = null
+
+    private fun logEvent(message: String) {
+        val s = _state.value
+        val stamp = timeFormat.format(Date())
+        _state.value = s.copy(events = (s.events + "$stamp  $message").takeLast(60))
+    }
+
+    /** Pushes a fresh screen reading into the session (LIVE mode). */
+    fun submitPerception(perception: PerceptionState) {
+        _state.value = _state.value.copy(perception = perception)
+    }
+
+    /** Appends an external event (e.g. from the screen reader) to the log. */
+    fun submitEvent(message: String) {
+        logEvent(message)
+    }
+
+    fun updateRuntime(
+        power: PowerLevel? = null,
+        speed: Int? = null,
+        mode: OperatingMode? = null,
+        inputMode: InputMode? = null,
+    ) {
+        _state.value = _state.value.copy(
+            power = power ?: _state.value.power,
+            speed = speed ?: _state.value.speed,
+            mode = mode ?: _state.value.mode,
+            inputMode = inputMode ?: _state.value.inputMode,
+        )
+    }
 
     fun start(
         power: PowerLevel,
@@ -103,15 +159,17 @@ object EngineSession {
         inputMode: InputMode,
         seed: Long? = null,
     ) {
-        if (loopJob?.isActive == true) return
+        if (loopJob?.isActive == true) {
+            logEvent("موتور از قبل فعال است.")
+            return
+        }
         agent = PredictiveAgent(
             power = power,
             generator = PieceGenerator.Uniform,
             seed = seed ?: System.currentTimeMillis(),
         )
         agentPower = power
-        val generator = PieceGenerator.Uniform
-        val tray = generator.nextTray(rng)
+        val tray = PieceGenerator.Uniform.nextTray(rng)
         _state.value = _state.value.copy(
             status = EngineStatus.RUNNING,
             mode = mode,
@@ -119,6 +177,7 @@ object EngineSession {
             power = power,
             speed = speed,
             lab = LabState(tray = tray),
+            perception = null,
             sessionMoves = 0,
             sessionScore = 0,
             sessionLines = 0,
@@ -129,24 +188,34 @@ object EngineSession {
             runningSince = System.currentTimeMillis(),
             decisionsPerMinute = 0.0,
         )
-        loopJob = scope.launch { loop(generator) }
+        logEvent(
+            if (inputMode == InputMode.LIVE) {
+                "موتور در حالت بازی واقعی فعال شد (قدرت $power)."
+            } else {
+                "موتور در حالت آزمایشگاه فعال شد (قدرت $power)."
+            },
+        )
+        loopJob = scope.launch { loop() }
     }
 
     fun pause() {
         if (_state.value.status == EngineStatus.RUNNING) {
             _state.value = _state.value.copy(status = EngineStatus.PAUSED)
+            logEvent("موتور متوقف (مکث) شد.")
         }
     }
 
     fun resume() {
         if (_state.value.status == EngineStatus.PAUSED) {
             _state.value = _state.value.copy(status = EngineStatus.RUNNING)
+            logEvent("موتور ادامه یافت.")
         }
     }
 
     fun stop() {
         val s = _state.value
         if (s.status != EngineStatus.IDLE) {
+            logEvent("موتور متوقف شد.")
             scope.launch {
                 reportSink?.invoke(
                     com.blackblast.agent.data.SessionReportEntity(
@@ -178,83 +247,153 @@ object EngineSession {
     fun recordError(message: String) {
         val s = _state.value
         _state.value = s.copy(errors = s.errors + 1, lastError = message)
+        logEvent("خطا: $message")
     }
 
-    private suspend fun loop(generator: PieceGenerator) {
+    private suspend fun loop() {
+        var consecutiveErrors = 0
         while (scope.isActive && loopJob?.isActive == true) {
             val s = _state.value
             if (s.status != EngineStatus.RUNNING) {
                 delay(150)
                 continue
             }
-            val power = when (s.mode) {
-                OperatingMode.ADAPTIVE -> adaptivePower(s)
-                else -> s.power
-            }
-            if (agentPower != power) {
-                agent = PredictiveAgent(power = power, seed = System.nanoTime())
-                agentPower = power
-            }
-            val agentRef = agent ?: PredictiveAgent(power)
-            val stats = SearchStats()
-            val t0 = System.nanoTime()
-            val plan = try {
-                agentRef.think(
-                    board = s.lab.board,
-                    tray = s.lab.tray,
-                    combo = s.lab.combo,
-                    budgetMs = PowerBudgets.budgetMs(power),
-                    stats = stats,
-                )
+            try {
+                val power = when (s.mode) {
+                    OperatingMode.ADAPTIVE -> adaptivePower(s)
+                    else -> s.power
+                }
+                if (agentPower != power) {
+                    agent = PredictiveAgent(power = power, seed = System.nanoTime())
+                    agentPower = power
+                }
+                val agentRef = agent ?: PredictiveAgent(power)
+
+                when (s.inputMode) {
+                    InputMode.LAB -> runLabStep(s, agentRef, power)
+                    InputMode.LIVE -> runLiveStep(s, agentRef, power)
+                }
+                consecutiveErrors = 0
             } catch (e: Exception) {
+                consecutiveErrors++
                 recordError("خطای موتور: ${e.message}")
-                null
-            }
-            val latencyMs = (System.nanoTime() - t0) / 1_000_000
-
-            if (plan?.firstMove == null) {
-                _state.value = _state.value.copy(
-                    status = EngineStatus.NEEDS_ATTENTION,
-                    lastError = "هیچ حرکت قانونی باقی نمانده است — پایان بازی.",
-                )
-                return
-            }
-
-            if (s.mode == OperatingMode.TEST) {
-                // Test mode: analyse and display the suggestion without executing it.
-                publish(plan, stats, latencyMs, applied = false)
-            } else {
-                val move = plan.firstMove ?: return
-                val applied = if (s.inputMode == InputMode.LIVE) {
-                    val dispatcher = gestureDispatcher
-                    if (dispatcher == null) {
-                        recordError("مسیر ورودی در دسترس نیست (Accessibility غیرفعال است).")
-                        false
-                    } else {
-                        try {
-                            dispatcher(move, s.lab)
-                        } catch (e: Exception) {
-                            recordError("خطای ارسال ورودی: ${e.message}")
-                            false
-                        }
-                    }
-                } else {
-                    applyToLab(move)
-                    true
+                if (consecutiveErrors >= 3) {
+                    _state.value = _state.value.copy(
+                        status = EngineStatus.NEEDS_ATTENTION,
+                        lastError = "سه خطای متوالی — موتور متوقف شد. گزارش را ببینید.",
+                    )
+                    logEvent("سه خطای متوالی؛ موتور به حالت نیازمند بررسی رفت.")
+                    return
                 }
-                if (!applied && s.inputMode == InputMode.LIVE) {
-                    // Live input failed twice in a row -> pause instead of looping forever.
-                    delay(1000)
-                    if (_state.value.errors >= 2) {
-                        _state.value = _state.value.copy(status = EngineStatus.PAUSED)
-                    }
-                }
-                publish(plan, stats, latencyMs, applied = applied)
+                delay(1000)
             }
-
-            val delayMs = SpeedLevels.delay(_state.value.speed)
-            delay(delayMs)
         }
+    }
+
+    /** One step of the built-in simulator: analyse, apply, publish. */
+    private suspend fun runLabStep(s: EngineUiState, agentRef: PredictiveAgent, power: PowerLevel) {
+        val stats = SearchStats()
+        val t0 = System.nanoTime()
+        val plan = agentRef.think(
+            board = s.lab.board,
+            tray = s.lab.tray,
+            combo = s.lab.combo,
+            budgetMs = PowerBudgets.budgetMs(power),
+            stats = stats,
+        )
+        val latencyMs = (System.nanoTime() - t0) / 1_000_000
+
+        if (plan?.firstMove == null) {
+            // Game over in the simulator: start a fresh game automatically so
+            // the engine never dies silently.
+            logEvent("بازی آزمایشگاهی تمام شد (امتیاز ${s.lab.score})؛ بازی جدید شروع شد.")
+            _state.value = _state.value.copy(
+                lab = LabState(tray = PieceGenerator.Uniform.nextTray(rng)),
+            )
+            delay(1200)
+            return
+        }
+
+        if (s.mode == OperatingMode.TEST) {
+            publish(plan, stats, latencyMs)
+            delay(SpeedLevels.delay(s.speed))
+            return
+        }
+
+        applyToLab(plan.firstMove!!)
+        publish(plan, stats, latencyMs)
+        delay(SpeedLevels.delay(s.speed))
+    }
+
+    /** One step of the real game: perceive, decide, drag, verify. */
+    private suspend fun runLiveStep(s: EngineUiState, agentRef: PredictiveAgent, power: PowerLevel) {
+        val now = System.currentTimeMillis()
+        val perception = s.perception
+        if (perception == null || now - perception.timestamp > 2500 || perception.board == null) {
+            // No fresh screen reading yet: wait for the screen reader service.
+            delay(250)
+            return
+        }
+
+        val slots = perception.pieces.mapIndexed { index, piece -> index to piece }
+            .filter { it.second != null }
+        if (slots.isEmpty()) {
+            delay(400)
+            return
+        }
+        val pieces = slots.map { it.second!! }
+
+        val stats = SearchStats()
+        val t0 = System.nanoTime()
+        val plan = agentRef.think(
+            board = perception.board,
+            tray = pieces,
+            combo = 0,
+            budgetMs = PowerBudgets.budgetMs(power),
+            stats = stats,
+        )
+        val latencyMs = (System.nanoTime() - t0) / 1_000_000
+
+        if (plan?.firstMove == null) {
+            logEvent("هیچ حرکت قانونی روی صفحهٔ بازی دیده نشد؛ صبر برای تغییر وضعیت…")
+            delay(1500)
+            return
+        }
+
+        if (s.mode == OperatingMode.TEST) {
+            publish(plan, stats, latencyMs)
+            delay(SpeedLevels.delay(s.speed))
+            return
+        }
+
+        val move = plan.firstMove!!
+        val slot = slots[move.pieceIndex].first
+        val request = DragRequest(
+            slot = slot,
+            row = move.row,
+            col = move.col,
+            startOverride = perception.centroids.getOrNull(slot),
+        )
+        val dispatcher = gestureDispatcher
+        val applied = if (dispatcher == null) {
+            recordError("سرویس Accessibility فعال نیست؛ از تنظیمات سیستم فعالش کنید.")
+            false
+        } else {
+            try {
+                dispatcher(request)
+            } catch (e: Exception) {
+                recordError("خطای ارسال ژستور: ${e.message}")
+                false
+            }
+        }
+        publish(plan, stats, latencyMs)
+        if (applied) {
+            logEvent("حرکت اجرا شد: قطعهٔ جایگاه ${slot + 1} به خانهٔ (${move.row}, ${move.col}).")
+        } else {
+            logEvent("اجرای ژستور ممکن نشد؛ بررسی Accessibility و کالیبراسیون لازم است.")
+        }
+        // Give the game time to animate and the screen reader time to refresh.
+        delay((SpeedLevels.delay(s.speed)).coerceAtLeast(900))
     }
 
     private fun applyToLab(move: com.blackblast.engine.Move) {
@@ -277,7 +416,7 @@ object EngineSession {
         )
     }
 
-    private fun publish(plan: Plan, stats: SearchStats, latencyMs: Long, applied: Boolean) {
+    private fun publish(plan: Plan, stats: SearchStats, latencyMs: Long) {
         val s = _state.value
         val runtime = Runtime.getRuntime()
         val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024f * 1024f)
@@ -295,7 +434,8 @@ object EngineSession {
     }
 
     private fun adaptivePower(s: EngineUiState): PowerLevel {
-        val fill = Bitboard.popcount(s.lab.board) / 64.0
+        val board = s.perception?.board ?: s.lab.board
+        val fill = Bitboard.popcount(board) / 64.0
         return when {
             fill < 0.2 -> PowerLevel.LOW
             fill < 0.45 -> PowerLevel.MEDIUM

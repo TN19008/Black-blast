@@ -45,6 +45,7 @@ import com.blackblast.engine.Reason
 @Composable
 fun LabScreen(onBack: () -> Unit) {
     val state by EngineSession.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Column(
         Modifier
@@ -77,6 +78,7 @@ fun LabScreen(onBack: () -> Unit) {
             Button(
                 onClick = {
                     if (state.status == EngineStatus.IDLE) {
+                        com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
                         EngineSession.start(
                             power = state.power,
                             speed = state.speed,

@@ -71,6 +71,23 @@ fun MonitoringScreen(onBack: () -> Unit) {
                 Sparkline(state.nodesHistory.map { it.toFloat() }, Color(0xFF2E7D32))
             }
         }
+
+        SectionCard {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("رویدادهای موتور (جدیدترین در پایان)", style = MaterialTheme.typography.titleMedium)
+                if (state.events.isEmpty()) {
+                    Text(
+                        "هنوز رویدادی ثبت نشده است.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    state.events.takeLast(12).forEach { event ->
+                        Text(event, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
     }
 }
 

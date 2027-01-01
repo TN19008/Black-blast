@@ -9,22 +9,23 @@ import com.blackblast.agent.data.DatabaseProvider
 import com.blackblast.agent.data.ProfileRepository
 import com.blackblast.agent.data.SettingsRepository
 import com.blackblast.agent.engine.Calibration
+import com.blackblast.agent.engine.DragRequest
 import com.blackblast.agent.engine.EngineSession
-import com.blackblast.engine.Move
-import com.blackblast.agent.engine.LabState
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /**
  * Accessibility-based input path. The user must enable this service in the
- * system settings. It translates an engine [Move] into a real drag gesture
- * from the tray slot to the target cell using the saved calibration.
+ * system settings. It translates an engine [DragRequest] into a real drag
+ * gesture: press on the piece, travel across the screen and release exactly
+ * on the target cell.
  */
 class GestureAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        EngineSession.gestureDispatcher = { move, _ -> dispatchMove(move) }
+        EngineSession.gestureDispatcher = { request -> dispatchDrag(request) }
+        EngineSession.submitEvent("سرویس Accessibility متصل شد.")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) { /* not needed */ }
@@ -32,9 +33,7 @@ class GestureAccessibilityService : AccessibilityService() {
     override fun onInterrupt() { /* not needed */ }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (EngineSession.gestureDispatcher != null) {
-            EngineSession.gestureDispatcher = null
-        }
+        EngineSession.gestureDispatcher = null
         return super.onUnbind(intent)
     }
 
@@ -54,24 +53,29 @@ class GestureAccessibilityService : AccessibilityService() {
         val metrics = resources.displayMetrics
         @Suppress("DEPRECATION")
         val rotation = (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
-        return Calibration(
-            a.x, a.y, b.x, b.y, c.x, c.y,
-            metrics.widthPixels, metrics.heightPixels, rotation,
-        )
+        val cal = Calibration(a.x, a.y, b.x, b.y, c.x, c.y, metrics.widthPixels, metrics.heightPixels, rotation)
+        return if (cal.isValid()) cal else null
     }
 
-    /** Drags the piece from its tray slot to the target cell centre. */
-    private suspend fun dispatchMove(move: Move): Boolean {
+    /**
+     * Drags the piece from its slot to the target cell. When the screen reader
+     * detected the actual block centroid it is used as the start point,
+     * otherwise the calibrated slot centre is used.
+     */
+    private suspend fun dispatchDrag(request: DragRequest): Boolean {
         val cal = calibration() ?: return false
-        if (!cal.isValid()) return false
-        val (sx, sy) = cal.trayCenter(move.pieceIndex)
-        val (ex, ey) = cal.cellCenter(move.row, move.col)
+        val (sx, sy) = request.startOverride ?: cal.trayCenter(request.slot)
+        val (ex, ey) = cal.cellCenter(request.row, request.col)
+
         val path = Path().apply {
             moveTo(sx, sy)
-            lineTo((sx + ex) / 2, (sy + ey) / 2 - 40f)
+            // A slower, multi-point drag registers reliably as a drag in the game.
+            lineTo(sx, sy - cal.cellSize * 0.35f)
+            lineTo(sx + (ex - sx) * 0.35f, sy + (ey - sy) * 0.35f)
+            lineTo(sx + (ex - sx) * 0.7f, sy + (ey - sy) * 0.7f)
             lineTo(ex, ey)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 350)
+        val stroke = GestureDescription.StrokeDescription(path, 80, 650)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return suspendCancellableCoroutine { cont ->
             dispatchGesture(

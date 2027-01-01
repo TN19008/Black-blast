@@ -41,6 +41,7 @@ class Diagnostics(private val context: Context) {
         checkAnalysisEngine(),
         checkDecisionEngine(),
         checkInputInterface(),
+        checkScreenReader(),
         checkStorageHealth(),
         checkDeviceCompat(),
     )
@@ -147,6 +148,28 @@ class Diagnostics(private val context: Context) {
                 "input", "آزمایش رابط ورودی", CheckStatus.WARN,
                 "Accessibility متصل نیست؛ مسیر آزمایشی داخلی (Lab) در دسترس است. برای بازی واقعی سرویس Accessibility را فعال کنید.",
             )
+        }
+    }
+
+    private fun checkScreenReader(): CheckResult {
+        val perception = EngineSession.state.value.perception
+        val fresh = perception != null && System.currentTimeMillis() - perception.timestamp < 3000
+        return when {
+            !com.blackblast.agent.perception.ScreenReaderService.isRunning ->
+                CheckResult(
+                    "reader", "آزمایش دید بازی", CheckStatus.NOT_RUN,
+                    "سرویس خواندن صفحه فعال نیست. برای بازی واقعی، «فعال‌سازی دید بازی» را بزنید.",
+                )
+            fresh && perception!!.board != null ->
+                CheckResult(
+                    "reader", "آزمایش دید بازی", CheckStatus.PASS,
+                    "صفحهٔ بازی خوانده می‌شود (اطمینان تشخیص: ${(perception!!.confidence * 100).toInt()}٪).",
+                )
+            else ->
+                CheckResult(
+                    "reader", "آزمایش دید بازی", CheckStatus.WARN,
+                    "سرویس فعال است اما خوانش تازه‌ای از صفحه دریافت نشده است؛ کالیبراسیون را بررسی کنید.",
+                )
         }
     }
 

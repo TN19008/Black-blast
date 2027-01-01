@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -141,6 +142,9 @@ fun DashboardScreen(
             }
         }
 
+        // Real game (LIVE) setup: three prerequisites with live status
+        RealGameCard()
+
         // Quick actions
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickAction("پروفایل‌ها", Modifier.weight(1f), onOpenProfiles)
@@ -176,6 +180,7 @@ private fun EnginePowerButton(state: EngineUiState) {
                     EngineSession.stop()
                 } else {
                     scope.launch {
+                        com.blackblast.agent.services.FloatingWindowService.ensureStarted(context)
                         val settings = SettingsRepository(context).current()
                         val repo = ProfileRepository(DatabaseProvider.get(context))
                         val profile = repo.byId(settings.activeProfileId)
@@ -210,4 +215,121 @@ private fun EnginePowerButton(state: EngineUiState) {
 @Composable
 private fun QuickAction(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(onClick = onClick, modifier = modifier) { Text(label, maxLines = 1) }
+}
+
+/** Real-game (LIVE) prerequisites: accessibility, screen reader and calibration. */
+@Composable
+private fun RealGameCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by EngineSession.state.collectAsState()
+
+    SectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("بازی واقعی (Block Blast)", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "برای اینکه موتور به‌جای شما در بازی واقعی بازی کند، سه پیش‌نیاز لازم است. " +
+                    "موتور صفحه را می‌خواند، تصمیم می‌گیرد و قطعه را با کشیدن (Drag) جابه‌جا می‌کند.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.inputMode == InputMode.LAB,
+                    onClick = {
+                        EngineSession.updateRuntime(inputMode = InputMode.LAB)
+                        scope.launch {
+                            val settings = SettingsRepository(context).current()
+                            val repo = ProfileRepository(DatabaseProvider.get(context))
+                            repo.byId(settings.activeProfileId)?.let {
+                                repo.save(it.copy(inputMode = InputMode.LAB.name))
+                            }
+                        }
+                    },
+                    label = { Text("آزمایشگاه داخلی") },
+                )
+                FilterChip(
+                    selected = state.inputMode == InputMode.LIVE,
+                    onClick = {
+                        EngineSession.updateRuntime(inputMode = InputMode.LIVE)
+                        scope.launch {
+                            val settings = SettingsRepository(context).current()
+                            val repo = ProfileRepository(DatabaseProvider.get(context))
+                            repo.byId(settings.activeProfileId)?.let {
+                                repo.save(it.copy(inputMode = InputMode.LIVE.name))
+                            }
+                        }
+                    },
+                    label = { Text("بازی واقعی") },
+                )
+            }
+
+            PrerequisiteRow(
+                title = "۱. سرویس Accessibility (برای کشیدن قطعه‌ها)",
+                granted = EngineSession.gestureDispatcher != null,
+                actionLabel = "فعال‌سازی",
+            ) {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            PrerequisiteRow(
+                title = "۲. دید بازی (خواندن صفحهٔ بازی با رضایت شما)",
+                granted = com.blackblast.agent.perception.ScreenReaderService.isRunning,
+                actionLabel = "فعال‌سازی",
+            ) {
+                context.startActivity(
+                    android.content.Intent(context, com.blackblast.agent.perception.CaptureConsentActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            val hasPoints = androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+            }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                val settings = SettingsRepository(context).current()
+                val repo = ProfileRepository(DatabaseProvider.get(context))
+                hasPoints.value = repo.pointsFor(settings.activeProfileId).size == 3
+            }
+            PrerequisiteRow(
+                title = "۳. کالیبراسیون سه نقطه (A، B، C روی صفحهٔ بازی)",
+                granted = hasPoints.value == true,
+                actionLabel = "ثبت نقاط",
+            ) {
+                context.startActivity(
+                    android.content.Intent(context, com.blackblast.agent.ui.PointsCaptureActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+
+            Text(
+                "نکته: بعد از فعال‌کردن همهٔ موارد، بازی Block Blast را باز کنید و موتور را فعال کنید. " +
+                    "پنل شناور روی بازی ظاهر می‌شود.",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrerequisiteRow(
+    title: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            StatusChip(if (granted) "آماده" else "نیازمند فعال‌سازی", granted)
+        }
+        OutlinedButton(onClick = onAction) { Text(actionLabel) }
+    }
 }

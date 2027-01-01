@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -51,7 +51,7 @@ private data class NavItem(val route: String, val label: String, val icon: Image
 
 private val navItems = listOf(
     NavItem("dashboard", "داشبورد", Icons.Filled.Home),
-    NavItem("lab", "آزمایشگاه", Icons.Filled.Science),
+    NavItem("lab", "آزمایشگاه", Icons.Filled.Star),
     NavItem("profiles", "پروفایل‌ها", Icons.Filled.Person),
     NavItem("settings", "تنظیمات", Icons.Filled.Settings),
 )

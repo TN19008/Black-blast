@@ -1,7 +1,7 @@
 # Black Blast AI — بازی‌یار هوشمند / AI Game Agent
 
 [![Build](https://github.com/TN19008/Black-blast/actions/workflows/build.yml/badge.svg)](https://github.com/TN19008/Black-blast/actions/workflows/build.yml)
-[![Download APK](https://img.shields.io/badge/Download-APK-E8862E?logo=android&logoColor=white)](https://github.com/TN19008/Black-blast/releases/download/latest/BlackBlast-AI-v1.0.0.apk)
+[![Download APK](https://img.shields.io/badge/Download-APK-E8862E?logo=android&logoColor=white)](https://github.com/TN19008/Black-blast/releases/download/latest/BlackBlast-AI-v1.1.0.apk)
 
 یک اپلیکیشن اندروید Native و کاملاً آفلاین که به‌عنوان **عامل بازی هوشمند** برای بازی پازل تک‌نفرهٔ Block Blast عمل می‌کند: صفحه را تحلیل می‌کند، چند حرکت آینده را پیش‌بینی می‌کند، بهترین حرکت را انتخاب و اجرا می‌کند و نتیجه را ارزیابی می‌کند.
 
@@ -47,9 +47,9 @@ The official APK is built by **GitHub Actions** and published under [Releases](h
 
 ## دانلود / Download
 
-**[⬇ دانلود مستقیم APK](https://github.com/TN19008/Black-blast/releases/download/latest/BlackBlast-AI-v1.0.0.apk)**
+**[⬇ دانلود مستقیم APK](https://github.com/TN19008/Black-blast/releases/download/latest/BlackBlast-AI-v1.1.0.apk)**
 
-- نسخه: 1.0.0 | حداقل اندروید: 8.0 (API 26) | امضا: تست (debug-signed) — برای نصب، «منابع ناشناخته» را فعال کنید.
+- نسخه: 1.1.0 | حداقل اندروید: 8.0 (API 26) | امضا: تست (debug-signed) — برای نصب، «منابع ناشناخته» را فعال کنید.
 
 ## مستندات / Documentation
 
